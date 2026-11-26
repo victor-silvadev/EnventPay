@@ -105,7 +105,7 @@ O e-mail de confirmacao deve conter:
 ## Etapas de desenvolvimento
 
 - [x] **1. Preparacao do ambiente e projeto:** verificar Java 21 e ferramentas; criar o projeto Spring Boot; configurar PostgreSQL via Docker. Conclusao: aplicacao inicia e conecta ao banco.
-- [ ] **2. Fundacao da API:** organizar pacotes e camadas; configurar validacao, tratamento centralizado de erros e testes; criar endpoint de verificacao. Conclusao: endpoint responde e testes iniciais passam.
+- [x] **2. Fundacao da API:** organizar pacotes e camadas; configurar validacao, tratamento centralizado de erros e testes; criar endpoint de verificacao. Conclusao: endpoint responde e testes iniciais passam.
 - [ ] **3. Organizadores, eventos e servicos:** modelar entidades, precos e status; implementar cadastro e consulta com validacoes e testes.
 - [ ] **4. Clientes e carteira:** implementar cadastro, chave PIX unica e saldo simulado; definir um modelo seguro para cartoes ficticios sem armazenar dados sensiveis.
 - [ ] **5. Reservas e agendamentos:** criar reservas pendentes; validar capacidade e conflitos; implementar cancelamento e liberacao de vagas; testar concorrencia.

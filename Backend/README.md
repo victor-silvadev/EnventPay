@@ -26,6 +26,12 @@ Para executar os testes:
 .\mvnw.cmd test
 ```
 
+## Verificacao da API
+
+Com a aplicacao em execucao, consulte `GET http://localhost:8080/api/health`. Uma resposta `200 OK` com `{"status":"UP"}` indica que a API esta acessivel.
+
+Erros da API usam uma resposta JSON padronizada com horario UTC, codigo HTTP, mensagem, caminho requisitado e detalhes de validacao quando aplicavel.
+
 Para parar o banco:
 
 ```powershell
