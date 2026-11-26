@@ -91,6 +91,7 @@ O e-mail de confirmacao deve conter:
 
 - Desenvolver o projeto por etapas pequenas e coerentes, sem implementar muitos modulos de uma vez.
 - Ajudar o usuario a aprender: antes de cada etapa, explicar brevemente o objetivo e os conceitos principais; depois, explicar o que foi feito e como validar.
+- Antes de iniciar cada etapa, apresentar uma explicacao breve, clara e suficiente sobre o que sera feito e para que. Aguardar o usuario dizer "comece" antes de executar qualquer trabalho da etapa.
 - Ao introduzir um conceito novo, usar exemplos ligados ao EventPay e evitar presumir conhecimento previo.
 - Avancar para a proxima etapa somente depois de concluir e validar a etapa atual, respeitando pedidos e duvidas do usuario.
 - Manter o foco no back end. Nao alterar arquivos da pasta `Frontend` sem pedido explicito.
