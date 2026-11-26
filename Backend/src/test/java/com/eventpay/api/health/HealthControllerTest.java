@@ -65,6 +65,7 @@ class HealthControllerTest {
 		mockMvc.perform(get("/api/route-que-nao-existe"))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.status").value(404))
+				.andExpect(jsonPath("$.message").value("Recurso nao encontrado."))
 				.andExpect(jsonPath("$.path").value("/api/route-que-nao-existe"));
 	}
 }

@@ -60,8 +60,17 @@ public class ApiExceptionHandler {
 			HttpServletRequest request) {
 		if (exception instanceof ErrorResponse springError) {
 			HttpStatusCode status = springError.getStatusCode();
-			String message = springError.getBody().getDetail();
-			if (message == null || message.isBlank()) {
+			String message;
+			if (status.is5xxServerError()) {
+				log.error("Erro HTTP inesperado ao processar {} {}", request.getMethod(), request.getRequestURI(), exception);
+				message = "Ocorreu um erro interno.";
+			} else if (status.value() == HttpStatus.NOT_FOUND.value()) {
+				message = "Recurso nao encontrado.";
+			} else if (status.value() == HttpStatus.METHOD_NOT_ALLOWED.value()) {
+				message = "Metodo HTTP nao permitido.";
+			} else if (status.is4xxClientError()) {
+				message = "A requisicao nao pode ser processada.";
+			} else {
 				message = status.toString();
 			}
 			return createResponse(status, message, request, Map.of());
