@@ -32,6 +32,17 @@ Com a aplicacao em execucao, consulte `GET http://localhost:8080/api/health`. Um
 
 Erros da API usam uma resposta JSON padronizada com horario UTC, codigo HTTP, mensagem, caminho requisitado e detalhes de validacao quando aplicavel.
 
+## Organizadores e eventos
+
+As tabelas de organizadores e eventos sao criadas e atualizadas pelo Flyway quando a aplicacao inicia. O documento do organizador deve ser informado somente com numeros (11 digitos para CPF ou 14 para CNPJ).
+
+- `POST /api/organizers`: cadastra um organizador.
+- `GET /api/organizers` e `GET /api/organizers/{id}`: consulta organizadores.
+- `POST /api/events`: cadastra um evento ou servico vinculado a um organizador.
+- `GET /api/events` e `GET /api/events/{id}`: consulta eventos e servicos.
+
+O cadastro de evento exige um preco base e pelo menos uma informacao de duracao ou capacidade. Os precos promocional e VIP sao opcionais; quando informados, o promocional deve ser menor que o base e o VIP deve ser maior. Se o status nao for enviado, o evento comeca como `ATIVO`.
+
 Para parar o banco:
 
 ```powershell

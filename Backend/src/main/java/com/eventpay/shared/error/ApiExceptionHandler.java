@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,34 @@ import java.util.TreeMap;
 public class ApiExceptionHandler {
 
 	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+	@ExceptionHandler(InvalidBusinessRequestException.class)
+	public ResponseEntity<ApiErrorResponse> handleInvalidBusinessRequest(
+			InvalidBusinessRequestException exception,
+			HttpServletRequest request) {
+		return createResponse(
+				HttpStatus.BAD_REQUEST,
+				exception.getMessage(),
+				request,
+				Map.of());
+	}
+
+	@ExceptionHandler(ResourceNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleResourceNotFound(
+			ResourceNotFoundException exception,
+			HttpServletRequest request) {
+		return createResponse(HttpStatus.NOT_FOUND, exception.getMessage(), request, Map.of());
+	}
+
+	@ExceptionHandler({ResourceConflictException.class, DataIntegrityViolationException.class})
+	public ResponseEntity<ApiErrorResponse> handleResourceConflict(
+			Exception exception,
+			HttpServletRequest request) {
+		String message = exception instanceof ResourceConflictException
+				? exception.getMessage()
+				: "Os dados informados conflitam com um registro existente.";
+		return createResponse(HttpStatus.CONFLICT, message, request, Map.of());
+	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
 	public ResponseEntity<ApiErrorResponse> handleInvalidArguments(
