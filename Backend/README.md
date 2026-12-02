@@ -43,6 +43,16 @@ As tabelas de organizadores e eventos sao criadas e atualizadas pelo Flyway quan
 
 O cadastro de evento exige um preco base e pelo menos uma informacao de duracao ou capacidade. Os precos promocional e VIP sao opcionais; quando informados, o promocional deve ser menor que o base e o VIP deve ser maior. Se o status nao for enviado, o evento comeca como `ATIVO`.
 
+## Clientes, carteira e cartoes ficticios
+
+- `POST /api/customers`: cadastra um cliente com chave PIX unica e carteira iniciada em zero.
+- `GET /api/customers` e `GET /api/customers/{id}`: consulta os clientes e o saldo atual da carteira.
+- `POST /api/customers/{id}/wallet/deposits`: adiciona saldo ficticio. Exemplo: `{"amount": 100.00}`. A recarga fica registrada com data, valor e saldo apos a operacao.
+- `GET /api/customers/{id}/wallet/deposits`: consulta o historico das recargas simuladas.
+- `POST /api/customers/{id}/cards`: registra um cartao ficticio; `GET /api/customers/{id}/cards` lista os cartoes cadastrados.
+
+PIX e debito usarao o mesmo saldo da carteira nas etapas de pagamento. Cartoes de credito possuem um limite de teste separado. Para evitar armazenar dados sensiveis, o cadastro de cartao aceita apenas bandeira, tipo, validade e os quatro ultimos digitos ficticios; nao recebe nem salva numero completo ou CVV. A recarga nao movimenta dinheiro real e deve ser usada apenas em ambiente de desenvolvimento/simulacao.
+
 Para parar o banco:
 
 ```powershell
