@@ -53,6 +53,14 @@ O cadastro de evento exige um preco base e pelo menos uma informacao de duracao 
 
 PIX e debito usarao o mesmo saldo da carteira nas etapas de pagamento. Cartoes de credito possuem um limite de teste separado. Para evitar armazenar dados sensiveis, o cadastro de cartao aceita apenas bandeira, tipo, validade e os quatro ultimos digitos ficticios; nao recebe nem salva numero completo ou CVV. A recarga nao movimenta dinheiro real e deve ser usada apenas em ambiente de desenvolvimento/simulacao.
 
+## Reservas e agendamentos
+
+- `POST /api/reservations`: cria uma reserva pendente informando cliente, evento, tipo de ingresso, quantidade e data/hora futura.
+- `GET /api/customers/{id}/reservations` e `GET /api/customers/{id}/reservations/{reservationId}`: consulta reservas do cliente.
+- `POST /api/customers/{id}/reservations/{reservationId}/cancel`: cancela uma reserva pendente.
+
+Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse prazo, o sistema as cancela automaticamente; tambem e possivel cancelar uma reserva manualmente. Os dois casos liberam as vagas. A criacao valida status do evento, preco do ingresso, capacidade e conflitos de horario entre servicos do mesmo organizador.
+
 Para parar o banco:
 
 ```powershell
