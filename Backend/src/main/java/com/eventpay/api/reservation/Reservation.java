@@ -95,6 +95,10 @@ public class Reservation {
 		this.cancelledAt = cancelledAt;
 	}
 
+	public void confirmPayment() {
+		this.status = ReservationStatus.CONFIRMADO;
+	}
+
 	public Long getId() {
 		return id;
 	}

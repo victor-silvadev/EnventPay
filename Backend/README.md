@@ -61,6 +61,24 @@ PIX e debito usarao o mesmo saldo da carteira nas etapas de pagamento. Cartoes d
 
 Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse prazo, o sistema as cancela automaticamente; tambem e possivel cancelar uma reserva manualmente. Os dois casos liberam as vagas. A criacao valida status do evento, preco do ingresso, capacidade e conflitos de horario entre servicos do mesmo organizador.
 
+## Pagamentos simulados
+
+- `POST /api/customers/{customerId}/reservations/{reservationId}/payments`: paga uma reserva pendente usando `PIX`, `DEBITO` ou `CREDITO`.
+- PIX nao tem taxa e debito acrescenta 2% ao valor da reserva; ambos descontam o total da carteira do cliente.
+- Credito exige `cardId`, desconta do limite disponivel e permite ate 12 parcelas. Uma parcela nao tem juros; cada parcela adicional acrescenta 1,5% do valor original ao total.
+- A resposta informa valor original, taxa, total e valores das parcelas. O sistema nao recebe numero completo nem CVV do cartao.
+- Cada reserva aceita um pagamento; uma cobranca aprovada confirma a reserva. Pagamentos e atualizacao de saldo/limite sao registrados juntos, sem cobrar duas vezes uma reserva.
+
+Exemplo de pagamento no credito:
+
+```json
+{
+  "method": "CREDITO",
+  "cardId": 1,
+  "installments": 3
+}
+```
+
 Para parar o banco:
 
 ```powershell

@@ -1,5 +1,6 @@
 package com.eventpay.api.customer;
 
+import com.eventpay.shared.error.ResourceConflictException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -100,5 +101,12 @@ public class PaymentCard {
 
 	public BigDecimal getAvailableLimit() {
 		return availableLimit;
+	}
+
+	public void useCredit(BigDecimal amount) {
+		if (availableLimit.compareTo(amount) < 0) {
+			throw new ResourceConflictException("O limite disponivel do cartao e insuficiente.");
+		}
+		availableLimit = availableLimit.subtract(amount);
 	}
 }

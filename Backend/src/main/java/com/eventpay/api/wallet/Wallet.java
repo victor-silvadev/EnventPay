@@ -1,6 +1,7 @@
 package com.eventpay.api.wallet;
 
 import com.eventpay.api.customer.Customer;
+import com.eventpay.shared.error.ResourceConflictException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -38,6 +39,13 @@ public class Wallet {
 
 	public void addToBalance(BigDecimal amount) {
 		balance = balance.add(amount);
+	}
+
+	public void subtractFromBalance(BigDecimal amount) {
+		if (balance.compareTo(amount) < 0) {
+			throw new ResourceConflictException("O saldo da carteira e insuficiente.");
+		}
+		balance = balance.subtract(amount);
 	}
 
 	public Long getId() {
