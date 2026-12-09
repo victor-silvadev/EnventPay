@@ -70,6 +70,13 @@ Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse pra
 - Cada reserva aceita um pagamento. A reserva so fica `CONFIRMADO` quando chega a aprovacao do webhook; uma recusa cancela a reserva e libera a vaga.
 - `POST /api/payments/webhook`: recebe `paymentId`, um `eventId` unico do provedor e `outcome` (`APROVADO` ou `RECUSADO`). Repetir a mesma notificacao nao repete as alteracoes.
 - O webhook e simulado para desenvolvimento; antes de integrar um provedor real, deve ser protegido com verificacao de assinatura/autenticidade.
+- Depois que uma aprovacao e gravada, o EventPay envia ao cliente um e-mail com evento, horario, ingresso, valor, taxas, codigo `EVP-{id da reserva}` e link para consultar a reserva. Uma falha no envio e registrada no log e nao desfaz o pagamento confirmado.
+
+### Configurar e-mail
+
+O envio usa SMTP. Para desenvolvimento, configure um servidor de teste local (por exemplo, Mailpit) e defina `MAIL_HOST` e `MAIL_PORT`. Para um servidor que exija autenticacao, configure tambem `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH=true` e, quando aplicavel, `MAIL_SMTP_STARTTLS=true`. Informe `MAIL_FROM` para definir o remetente e `EVENTPAY_PUBLIC_BASE_URL` para definir o endereco base usado no link da reserva.
+
+Esses valores podem ser definidos como variaveis de ambiente; nao coloque senhas ou credenciais de e-mail no codigo. Os testes automatizados usam um servidor SMTP ficticio local e nao enviam mensagens reais.
 
 Exemplo de pagamento no credito:
 

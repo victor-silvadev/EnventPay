@@ -1,5 +1,6 @@
 package com.eventpay.api.payment;
 
+import com.eventpay.api.email.PaymentApprovedEvent;
 import com.eventpay.api.customer.CardType;
 import com.eventpay.api.customer.PaymentCard;
 import com.eventpay.api.customer.PaymentCardRepository;
@@ -11,6 +12,7 @@ import com.eventpay.api.wallet.WalletRepository;
 import com.eventpay.shared.error.InvalidBusinessRequestException;
 import com.eventpay.shared.error.ResourceConflictException;
 import com.eventpay.shared.error.ResourceNotFoundException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,16 +34,19 @@ public class PaymentService {
 	private final ReservationRepository reservationRepository;
 	private final WalletRepository walletRepository;
 	private final PaymentCardRepository paymentCardRepository;
+	private final ApplicationEventPublisher eventPublisher;
 
 	public PaymentService(
 			PaymentRepository paymentRepository,
 			ReservationRepository reservationRepository,
 			WalletRepository walletRepository,
-			PaymentCardRepository paymentCardRepository) {
+			PaymentCardRepository paymentCardRepository,
+			ApplicationEventPublisher eventPublisher) {
 		this.paymentRepository = paymentRepository;
 		this.reservationRepository = reservationRepository;
 		this.walletRepository = walletRepository;
 		this.paymentCardRepository = paymentCardRepository;
+		this.eventPublisher = eventPublisher;
 	}
 
 	@Transactional
@@ -127,6 +132,20 @@ public class PaymentService {
 		if (outcome == PaymentOutcome.APROVADO && reservationIsPayable) {
 			reservation.confirmPayment();
 			payment.approve(eventId);
+			eventPublisher.publishEvent(new PaymentApprovedEvent(
+					reservation.getCustomer().getName(),
+					reservation.getCustomer().getEmail(),
+					reservation.getCustomer().getId(),
+					reservation.getId(),
+					reservation.getEvent().getName(),
+					reservation.getTicketType(),
+					reservation.getQuantity(),
+					reservation.getScheduledAt(),
+					payment.getMethod(),
+					payment.getInstallments(),
+					payment.getPrincipalAmount(),
+					payment.getFeeAmount(),
+					payment.getTotalAmount()));
 			return payment;
 		}
 

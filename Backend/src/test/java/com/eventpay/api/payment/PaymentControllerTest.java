@@ -1,13 +1,22 @@
 package com.eventpay.api.payment;
 
+import com.icegreen.greenmail.util.GreenMail;
+import com.icegreen.greenmail.util.ServerSetup;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.mail.Message;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -23,6 +32,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -33,11 +43,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PaymentControllerTest {
 
+	private static final GreenMail GREEN_MAIL = startGreenMail();
+
 	@Autowired
 	private MockMvc mockMvc;
 
 	@Autowired
 	private JdbcTemplate jdbcTemplate;
+
+	@DynamicPropertySource
+	static void configureMail(DynamicPropertyRegistry registry) {
+		registry.add("spring.mail.host", () -> "127.0.0.1");
+		registry.add("spring.mail.port", () -> GREEN_MAIL.getSmtp().getPort());
+	}
+
+	@BeforeEach
+	void clearReceivedEmails() throws Exception {
+		GREEN_MAIL.purgeEmailFromAllMailboxes();
+	}
 
 	@AfterEach
 	void cleanUpTestData() {
@@ -80,6 +103,11 @@ class PaymentControllerTest {
 		jdbcTemplate.update("DELETE FROM customers WHERE email LIKE 'payment-%@example.com'");
 	}
 
+	@AfterAll
+	static void stopGreenMail() {
+		GREEN_MAIL.stop();
+	}
+
 	@Test
 	void pixPaymentDebitsWalletAndConfirmsReservationOnlyOnce() throws Exception {
 		TestData data = createTestData();
@@ -116,6 +144,46 @@ class PaymentControllerTest {
 		pay(data, "{\"method\":\"PIX\"}")
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.message").value("Esta reserva ja possui um pagamento."));
+	}
+
+	@Test
+	void approvedPaymentSendsConfirmationEmailOnlyOnce() throws Exception {
+		TestData data = createTestData();
+		deposit(data.customerId(), "200.00");
+		MvcResult payment = pay(data, "{\"method\":\"PIX\"}")
+				.andExpect(status().isCreated())
+				.andReturn();
+		String eventId = "email-approved-" + UUID.randomUUID();
+
+		processWebhook(payment, eventId, "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
+		processWebhook(payment, eventId, "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
+
+		assertTrue(GREEN_MAIL.waitForIncomingEmail(5_000, 1));
+		MimeMessage[] receivedMessages = GREEN_MAIL.getReceivedMessages();
+		assertEquals(1, receivedMessages.length);
+		assertEquals("Pagamento confirmado - EventPay", receivedMessages[0].getSubject());
+		String customerEmail = JsonPath.read(
+				mockMvc.perform(get("/api/customers/" + data.customerId()))
+						.andReturn().getResponse().getContentAsString(),
+				"$.email");
+		assertEquals(
+				customerEmail,
+				((InternetAddress) receivedMessages[0].getRecipients(Message.RecipientType.TO)[0]).getAddress());
+		String messageBody = receivedMessages[0].getContent().toString();
+		assertTrue(messageBody.contains("Evento/servico: Evento de pagamento"));
+		assertTrue(messageBody.contains("Ingresso: 2 x PADRAO"));
+		assertTrue(messageBody.contains("Valor da reserva:"));
+		assertTrue(messageBody.contains("Taxas e juros:"));
+		assertTrue(messageBody.contains("Valor total pago:"));
+		assertTrue(messageBody.contains("160,00"));
+		assertTrue(messageBody.contains("0,00"));
+		assertTrue(messageBody.contains("Codigo de confirmacao: EVP-" + data.reservationId()));
+		assertTrue(messageBody.contains("Link da reserva: http://localhost:8080"
+				+ "/api/customers/" + data.customerId() + "/reservations/" + data.reservationId()));
 	}
 
 	@Test
@@ -217,6 +285,7 @@ class PaymentControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("CANCELADO"))
 				.andExpect(jsonPath("$.cancellationReason").value("PAGAMENTO_RECUSADO"));
+		assertEquals(0, GREEN_MAIL.getReceivedMessages().length);
 	}
 
 	@Test
@@ -525,6 +594,12 @@ class PaymentControllerTest {
 	private long idFromLocation(MvcResult result) {
 		String location = result.getResponse().getHeader("Location");
 		return Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
+	}
+
+	private static GreenMail startGreenMail() {
+		GreenMail greenMail = new GreenMail(new ServerSetup(0, "127.0.0.1", ServerSetup.PROTOCOL_SMTP));
+		greenMail.start();
+		return greenMail;
 	}
 
 	private OffsetDateTime futureSchedule() {
