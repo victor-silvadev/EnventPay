@@ -63,11 +63,13 @@ Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse pra
 
 ## Pagamentos simulados
 
-- `POST /api/customers/{customerId}/reservations/{reservationId}/payments`: paga uma reserva pendente usando `PIX`, `DEBITO` ou `CREDITO`.
+- `POST /api/customers/{customerId}/reservations/{reservationId}/payments`: inicia um pagamento para uma reserva pendente usando `PIX`, `DEBITO` ou `CREDITO`. A resposta começa com status `PENDENTE`.
 - PIX nao tem taxa e debito acrescenta 2% ao valor da reserva; ambos descontam o total da carteira do cliente.
 - Credito exige `cardId`, desconta do limite disponivel e permite ate 12 parcelas. Uma parcela nao tem juros; cada parcela adicional acrescenta 1,5% do valor original ao total.
-- A resposta informa valor original, taxa, total e valores das parcelas. O sistema nao recebe numero completo nem CVV do cartao.
-- Cada reserva aceita um pagamento; uma cobranca aprovada confirma a reserva. Pagamentos e atualizacao de saldo/limite sao registrados juntos, sem cobrar duas vezes uma reserva.
+- O saldo da carteira ou limite do cartao fica reservado ao iniciar a simulacao. Uma recusa ou expiracao devolve o valor; o sistema nao recebe numero completo nem CVV do cartao.
+- Cada reserva aceita um pagamento. A reserva so fica `CONFIRMADO` quando chega a aprovacao do webhook; uma recusa cancela a reserva e libera a vaga.
+- `POST /api/payments/webhook`: recebe `paymentId`, um `eventId` unico do provedor e `outcome` (`APROVADO` ou `RECUSADO`). Repetir a mesma notificacao nao repete as alteracoes.
+- O webhook e simulado para desenvolvimento; antes de integrar um provedor real, deve ser protegido com verificacao de assinatura/autenticidade.
 
 Exemplo de pagamento no credito:
 
@@ -76,6 +78,16 @@ Exemplo de pagamento no credito:
   "method": "CREDITO",
   "cardId": 1,
   "installments": 3
+}
+```
+
+Exemplo de notificacao de aprovacao:
+
+```json
+{
+  "paymentId": 1,
+  "eventId": "evento-teste-001",
+  "outcome": "APROVADO"
 }
 ```
 

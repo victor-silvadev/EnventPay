@@ -6,6 +6,7 @@ import com.eventpay.api.event.Event;
 import com.eventpay.api.event.EventRepository;
 import com.eventpay.api.event.EventStatus;
 import com.eventpay.api.organizer.OrganizerRepository;
+import com.eventpay.api.payment.PaymentService;
 import com.eventpay.shared.error.InvalidBusinessRequestException;
 import com.eventpay.shared.error.ResourceConflictException;
 import com.eventpay.shared.error.ResourceNotFoundException;
@@ -27,16 +28,19 @@ public class ReservationService {
 	private final CustomerRepository customerRepository;
 	private final EventRepository eventRepository;
 	private final OrganizerRepository organizerRepository;
+	private final PaymentService paymentService;
 
 	public ReservationService(
 			ReservationRepository reservationRepository,
 			CustomerRepository customerRepository,
 			EventRepository eventRepository,
-			OrganizerRepository organizerRepository) {
+			OrganizerRepository organizerRepository,
+			PaymentService paymentService) {
 		this.reservationRepository = reservationRepository;
 		this.customerRepository = customerRepository;
 		this.eventRepository = eventRepository;
 		this.organizerRepository = organizerRepository;
+		this.paymentService = paymentService;
 	}
 
 	@Transactional
@@ -87,6 +91,10 @@ public class ReservationService {
 	public Reservation cancel(Long customerId, Long reservationId) {
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 		cancelExpiredReservations(now);
+		Reservation paymentReservation = paymentService.cancelPendingPayment(customerId, reservationId);
+		if (paymentReservation != null) {
+			return paymentReservation;
+		}
 		Reservation reservation = reservationRepository.findByIdForUpdate(reservationId)
 				.orElseThrow(() -> new ResourceNotFoundException("Reserva nao encontrada."));
 		if (!reservation.getCustomer().getId().equals(customerId)) {
@@ -116,6 +124,7 @@ public class ReservationService {
 	}
 
 	private void cancelExpiredReservations(OffsetDateTime now) {
+		paymentService.releaseExpiredPaymentHolds(now);
 		reservationRepository.cancelExpiredPendingReservations(now);
 	}
 

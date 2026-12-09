@@ -17,6 +17,7 @@ import jakarta.persistence.Table;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 
 @Entity
 @Table(name = "payments")
@@ -54,6 +55,16 @@ public class Payment {
 	@Column(nullable = false, length = 20)
 	private PaymentStatus status;
 
+	@Column(name = "provider_event_id", length = 120, unique = true)
+	private String providerEventId;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "webhook_outcome", length = 20)
+	private PaymentOutcome webhookOutcome;
+
+	@Column(name = "rejection_reason", length = 40)
+	private String rejectionReason;
+
 	@Column(name = "created_at", nullable = false)
 	private OffsetDateTime createdAt;
 
@@ -76,8 +87,41 @@ public class Payment {
 		this.totalAmount = totalAmount;
 		this.installments = installments;
 		this.paymentCard = paymentCard;
-		this.status = PaymentStatus.APROVADO;
+		this.status = PaymentStatus.PENDENTE;
 		this.createdAt = createdAt;
+	}
+
+	public void approve(String eventId) {
+		this.status = PaymentStatus.APROVADO;
+		this.providerEventId = eventId;
+		this.webhookOutcome = PaymentOutcome.APROVADO;
+		this.rejectionReason = null;
+	}
+
+	public void reject(String eventId, PaymentOutcome outcome, String reason) {
+		this.status = PaymentStatus.RECUSADO;
+		this.providerEventId = eventId;
+		this.webhookOutcome = outcome;
+		this.rejectionReason = reason;
+	}
+
+	public void rejectAsExpired(String reason) {
+		this.status = PaymentStatus.RECUSADO;
+		this.rejectionReason = reason;
+	}
+
+	public void recordWebhookAfterRejection(String eventId, PaymentOutcome outcome) {
+		this.providerEventId = eventId;
+		this.webhookOutcome = outcome;
+	}
+
+	public void rejectWithoutWebhook(String reason) {
+		this.status = PaymentStatus.RECUSADO;
+		this.rejectionReason = reason;
+	}
+
+	public boolean isWebhookReplay(String eventId, PaymentOutcome outcome) {
+		return Objects.equals(providerEventId, eventId) && webhookOutcome == outcome;
 	}
 
 	public Long getId() {
@@ -118,5 +162,17 @@ public class Payment {
 
 	public PaymentStatus getStatus() {
 		return status;
+	}
+
+	public String getProviderEventId() {
+		return providerEventId;
+	}
+
+	public PaymentOutcome getWebhookOutcome() {
+		return webhookOutcome;
+	}
+
+	public String getRejectionReason() {
+		return rejectionReason;
 	}
 }

@@ -22,4 +22,8 @@ public interface PaymentCardRepository extends JpaRepository<PaymentCard, Long> 
 	Optional<PaymentCard> findByIdAndCustomerIdForUpdate(
 			@Param("cardId") Long cardId,
 			@Param("customerId") Long customerId);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select card from PaymentCard card where card.id = :cardId")
+	Optional<PaymentCard> findByIdForUpdate(@Param("cardId") Long cardId);
 }

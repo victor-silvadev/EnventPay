@@ -70,9 +70,12 @@ public class PaymentController {
 			int installments,
 			List<BigDecimal> installmentAmounts,
 			PaymentStatus status,
+			String providerEventId,
+			PaymentOutcome webhookOutcome,
+			String rejectionReason,
 			java.time.OffsetDateTime createdAt) {
 
-		private static PaymentResponse from(Payment payment) {
+		static PaymentResponse from(Payment payment) {
 			return new PaymentResponse(
 					payment.getId(),
 					payment.getReservation().getId(),
@@ -83,6 +86,9 @@ public class PaymentController {
 					payment.getInstallments(),
 					splitAmount(payment.getTotalAmount(), payment.getInstallments()),
 					payment.getStatus(),
+					payment.getProviderEventId(),
+					payment.getWebhookOutcome(),
+					payment.getRejectionReason(),
 					payment.getCreatedAt());
 		}
 

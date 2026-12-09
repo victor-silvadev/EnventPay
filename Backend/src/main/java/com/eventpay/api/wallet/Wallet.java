@@ -48,6 +48,10 @@ public class Wallet {
 		balance = balance.subtract(amount);
 	}
 
+	public void refund(BigDecimal amount) {
+		balance = balance.add(amount);
+	}
+
 	public Long getId() {
 		return id;
 	}

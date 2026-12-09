@@ -19,6 +19,7 @@ import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.util.List;
 
 @Service
 public class PaymentService {
@@ -51,7 +52,8 @@ public class PaymentService {
 			Long cardId,
 			Integer requestedInstallments) {
 		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-		reservationRepository.cancelExpiredPendingReservations(now);
+			releaseExpiredPaymentHolds(now);
+			reservationRepository.cancelExpiredPendingReservations(now);
 		Reservation reservation = reservationRepository.findByIdForUpdate(reservationId)
 				.orElseThrow(() -> new ResourceNotFoundException("Reserva nao encontrada."));
 		if (!reservation.getCustomer().getId().equals(customerId)) {
@@ -94,8 +96,92 @@ public class PaymentService {
 				installments,
 				card,
 				now));
-		reservation.confirmPayment();
 		return payment;
+	}
+
+	@Transactional
+	public Payment processWebhook(Long paymentId, String eventId, PaymentOutcome outcome) {
+		Payment payment = paymentRepository.findByIdForUpdate(paymentId)
+				.orElseThrow(() -> new ResourceNotFoundException("Pagamento nao encontrado."));
+		if (payment.getProviderEventId() != null) {
+			if (payment.isWebhookReplay(eventId, outcome)) {
+				return payment;
+			}
+			throw new ResourceConflictException("O pagamento ja foi processado por outra notificacao.");
+		}
+		if (paymentRepository.existsByProviderEventId(eventId)) {
+			throw new ResourceConflictException("O identificador desta notificacao ja foi utilizado.");
+		}
+		if (payment.getStatus() != PaymentStatus.PENDENTE) {
+			if (payment.getStatus() == PaymentStatus.RECUSADO && payment.getProviderEventId() == null) {
+				payment.recordWebhookAfterRejection(eventId, outcome);
+				return payment;
+			}
+			throw new ResourceConflictException("O pagamento nao esta mais pendente.");
+		}
+
+		Reservation reservation = reservationRepository.findByIdForUpdate(payment.getReservation().getId())
+				.orElseThrow(() -> new ResourceNotFoundException("Reserva nao encontrada."));
+		boolean reservationIsPayable = reservation.getStatus() == ReservationStatus.PENDENTE_PAGAMENTO
+				&& reservation.getExpiresAt().isAfter(OffsetDateTime.now(ZoneOffset.UTC));
+		if (outcome == PaymentOutcome.APROVADO && reservationIsPayable) {
+			reservation.confirmPayment();
+			payment.approve(eventId);
+			return payment;
+		}
+
+		refund(payment, reservation.getCustomer().getId());
+		if (reservation.getStatus() == ReservationStatus.PENDENTE_PAGAMENTO) {
+			reservation.cancel(
+					outcome == PaymentOutcome.RECUSADO ? "PAGAMENTO_RECUSADO" : "RESERVA_INDISPONIVEL",
+					OffsetDateTime.now(ZoneOffset.UTC));
+		}
+		payment.reject(
+				eventId,
+				outcome,
+				outcome == PaymentOutcome.RECUSADO ? "PAGAMENTO_RECUSADO" : "RESERVA_INDISPONIVEL");
+		return payment;
+	}
+
+	@Transactional
+	public Reservation cancelPendingPayment(Long customerId, Long reservationId) {
+		Payment payment = paymentRepository.findByReservationIdForUpdate(reservationId).orElse(null);
+		if (payment == null || payment.getStatus() != PaymentStatus.PENDENTE) {
+			return null;
+		}
+		if (!payment.getReservation().getCustomer().getId().equals(customerId)) {
+			throw new ResourceNotFoundException("Reserva nao encontrada.");
+		}
+		Reservation reservation = reservationRepository.findByIdForUpdate(reservationId)
+				.orElseThrow(() -> new ResourceNotFoundException("Reserva nao encontrada."));
+		OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+		refund(payment, customerId);
+		payment.rejectAsExpired("CANCELAMENTO_CLIENTE");
+		if (reservation.getStatus() == ReservationStatus.PENDENTE_PAGAMENTO) {
+			reservation.cancel("CANCELAMENTO_CLIENTE", now);
+		}
+		return reservation;
+	}
+
+	@Transactional
+	public void releaseExpiredPaymentHolds(OffsetDateTime now) {
+		List<Long> expiredPaymentIds = paymentRepository.findExpiredPendingPaymentIds(now);
+		for (Long paymentId : expiredPaymentIds) {
+			Payment payment = paymentRepository.findByIdForUpdate(paymentId).orElse(null);
+			if (payment == null || payment.getStatus() != PaymentStatus.PENDENTE) {
+				continue;
+			}
+			Reservation reservation = reservationRepository.findByIdForUpdate(payment.getReservation().getId())
+					.orElseThrow(() -> new ResourceNotFoundException("Reserva nao encontrada."));
+			if (reservation.getExpiresAt().isAfter(now)) {
+				continue;
+			}
+			refund(payment, reservation.getCustomer().getId());
+			payment.rejectAsExpired("EXPIRACAO_PAGAMENTO");
+			if (reservation.getStatus() == ReservationStatus.PENDENTE_PAGAMENTO) {
+				reservation.cancel("EXPIRACAO_PAGAMENTO", now);
+			}
+		}
 	}
 
 	@Transactional(readOnly = true)
@@ -127,6 +213,18 @@ public class PaymentService {
 			throw new InvalidBusinessRequestException("O cartao simulado ja esta vencido.");
 		}
 		return card;
+	}
+
+	private void refund(Payment payment, Long customerId) {
+		if (payment.getMethod() == PaymentMethod.CREDITO) {
+			PaymentCard card = paymentCardRepository.findByIdForUpdate(payment.getPaymentCard().getId())
+					.orElseThrow(() -> new ResourceNotFoundException("Cartao de credito nao encontrado."));
+			card.refundCredit(payment.getTotalAmount());
+			return;
+		}
+		Wallet wallet = walletRepository.findByCustomerIdForUpdate(customerId)
+				.orElseThrow(() -> new IllegalStateException("A carteira do cliente nao foi encontrada."));
+		wallet.refund(payment.getTotalAmount());
 	}
 
 	private void validateInstallments(PaymentMethod method, int installments) {

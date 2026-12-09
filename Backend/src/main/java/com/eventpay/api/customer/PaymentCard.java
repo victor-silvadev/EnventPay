@@ -109,4 +109,11 @@ public class PaymentCard {
 		}
 		availableLimit = availableLimit.subtract(amount);
 	}
+
+	public void refundCredit(BigDecimal amount) {
+		availableLimit = availableLimit.add(amount);
+		if (availableLimit.compareTo(creditLimit) > 0) {
+			throw new IllegalStateException("O estorno ultrapassaria o limite original do cartao.");
+		}
+	}
 }

@@ -1,5 +1,6 @@
 package com.eventpay.api.payment;
 
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -91,9 +92,16 @@ class PaymentControllerTest {
 				.andExpect(jsonPath("$.principalAmount").value(160.00))
 				.andExpect(jsonPath("$.feeAmount").value(0.00))
 				.andExpect(jsonPath("$.totalAmount").value(160.00))
-				.andExpect(jsonPath("$.status").value("APROVADO"))
+				.andExpect(jsonPath("$.status").value("PENDENTE"))
 				.andReturn();
 
+		String eventId = "pix-approved-" + UUID.randomUUID();
+		processWebhook(payment, eventId, "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
+		processWebhook(payment, eventId, "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
 		mockMvc.perform(get("/api/customers/" + data.customerId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.walletBalance").value(40.00));
@@ -115,12 +123,15 @@ class PaymentControllerTest {
 		TestData data = createTestData();
 		deposit(data.customerId(), "200.00");
 
-		pay(data, "{\"method\":\"DEBITO\"}")
+		MvcResult payment = pay(data, "{\"method\":\"DEBITO\"}")
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.principalAmount").value(160.00))
 				.andExpect(jsonPath("$.feeAmount").value(3.20))
-				.andExpect(jsonPath("$.totalAmount").value(163.20));
+				.andExpect(jsonPath("$.totalAmount").value(163.20))
+				.andReturn();
 
+		processWebhook(payment, "debit-approved-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk());
 		mockMvc.perform(get("/api/customers/" + data.customerId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.walletBalance").value(36.80));
@@ -131,7 +142,7 @@ class PaymentControllerTest {
 		TestData data = createTestData();
 		long cardId = createCreditCard(data.customerId(), "200.00");
 
-		pay(data, "{\"method\":\"CREDITO\",\"cardId\":" + cardId + ",\"installments\":3}")
+		MvcResult payment = pay(data, "{\"method\":\"CREDITO\",\"cardId\":" + cardId + ",\"installments\":3}")
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.principalAmount").value(160.00))
 				.andExpect(jsonPath("$.feeAmount").value(4.80))
@@ -139,8 +150,12 @@ class PaymentControllerTest {
 				.andExpect(jsonPath("$.installments").value(3))
 				.andExpect(jsonPath("$.installmentAmounts[0]").value(54.94))
 				.andExpect(jsonPath("$.installmentAmounts[1]").value(54.93))
-				.andExpect(jsonPath("$.installmentAmounts[2]").value(54.93));
+				.andExpect(jsonPath("$.installmentAmounts[2]").value(54.93))
+				.andReturn();
 
+		processWebhook(payment, "credit-approved-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
 		mockMvc.perform(get("/api/customers/" + data.customerId() + "/cards/" + cardId))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.availableLimit").value(35.20));
@@ -174,6 +189,104 @@ class PaymentControllerTest {
 		mockMvc.perform(get("/api/customers/" + data.customerId() + "/cards/" + cardId))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.availableLimit").value(100.00));
+	}
+
+	@Test
+	void rejectedWebhookCancelsReservationAndRefundsWalletOnce() throws Exception {
+		TestData data = createTestData();
+		deposit(data.customerId(), "200.00");
+		MvcResult payment = pay(data, "{\"method\":\"PIX\"}")
+				.andExpect(status().isCreated())
+				.andReturn();
+		String eventId = "pix-rejected-" + UUID.randomUUID();
+
+		processWebhook(payment, eventId, "RECUSADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"))
+				.andExpect(jsonPath("$.rejectionReason").value("PAGAMENTO_RECUSADO"));
+		processWebhook(payment, eventId, "RECUSADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"));
+		processWebhook(payment, eventId, "APROVADO")
+				.andExpect(status().isConflict());
+
+		mockMvc.perform(get("/api/customers/" + data.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(200.00));
+		mockMvc.perform(get(data.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELADO"))
+				.andExpect(jsonPath("$.cancellationReason").value("PAGAMENTO_RECUSADO"));
+	}
+
+	@Test
+	void rejectedCreditWebhookRestoresAvailableCardLimit() throws Exception {
+		TestData data = createTestData();
+		long cardId = createCreditCard(data.customerId(), "200.00");
+		MvcResult payment = pay(data, "{\"method\":\"CREDITO\",\"cardId\":" + cardId + ",\"installments\":3}")
+				.andExpect(status().isCreated())
+				.andReturn();
+		String eventId = "credit-rejected-" + UUID.randomUUID();
+
+		mockMvc.perform(get("/api/customers/" + data.customerId() + "/cards/" + cardId))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.availableLimit").value(35.20));
+		processWebhook(payment, eventId, "RECUSADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"));
+		processWebhook(payment, eventId, "RECUSADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"));
+
+		mockMvc.perform(get("/api/customers/" + data.customerId() + "/cards/" + cardId))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.availableLimit").value(200.00));
+		mockMvc.perform(get(data.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELADO"));
+	}
+
+	@Test
+	void cancellingOrExpiringReservationRefundsPendingPayment() throws Exception {
+		TestData cancelledData = createTestData();
+		deposit(cancelledData.customerId(), "200.00");
+		MvcResult cancelledPayment = pay(cancelledData, "{\"method\":\"PIX\"}")
+				.andExpect(status().isCreated())
+				.andReturn();
+
+		mockMvc.perform(post("/api/customers/" + cancelledData.customerId()
+						+ "/reservations/" + cancelledData.reservationId() + "/cancel"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELADO"));
+		mockMvc.perform(get("/api/customers/" + cancelledData.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(200.00));
+		processWebhook(cancelledPayment, "late-cancelled-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"));
+
+		TestData expiredData = createTestData();
+		deposit(expiredData.customerId(), "200.00");
+		MvcResult expiredPayment = pay(expiredData, "{\"method\":\"PIX\"}")
+				.andExpect(status().isCreated())
+				.andReturn();
+		OffsetDateTime expiredAt = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1);
+		jdbcTemplate.update(
+				"UPDATE reservations SET created_at = ?, expires_at = ? WHERE id = ?",
+				expiredAt.minusMinutes(20),
+				expiredAt,
+				expiredData.reservationId());
+
+		mockMvc.perform(get(expiredData.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELADO"))
+				.andExpect(jsonPath("$.cancellationReason").value("EXPIRACAO_PAGAMENTO"));
+		mockMvc.perform(get("/api/customers/" + expiredData.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(200.00));
+		processWebhook(expiredPayment, "late-expired-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("RECUSADO"));
 	}
 
 	@Test
@@ -217,6 +330,66 @@ class PaymentControllerTest {
 		}
 	}
 
+	@Test
+	void concurrentPaymentsForDifferentReservationsAreProcessedSeparately() throws Exception {
+		TestData firstReservation = createTestData();
+		TestData secondReservation = createTestData();
+		deposit(firstReservation.customerId(), "200.00");
+		deposit(secondReservation.customerId(), "200.00");
+
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		try {
+			Future<Integer> firstPayment = executor.submit(() -> {
+				start.await();
+				return pay(firstReservation, "{\"method\":\"PIX\"}")
+						.andReturn().getResponse().getStatus();
+			});
+			Future<Integer> secondPayment = executor.submit(() -> {
+				start.await();
+				return pay(secondReservation, "{\"method\":\"PIX\"}")
+						.andReturn().getResponse().getStatus();
+			});
+			start.countDown();
+
+			assertEquals(201, firstPayment.get());
+			assertEquals(201, secondPayment.get());
+		} finally {
+			executor.shutdownNow();
+		}
+
+		mockMvc.perform(get("/api/customers/" + firstReservation.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(40.00));
+		mockMvc.perform(get("/api/customers/" + secondReservation.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(40.00));
+		MvcResult firstPayment = mockMvc.perform(get("/api/customers/" + firstReservation.customerId()
+						+ "/reservations/" + firstReservation.reservationId() + "/payments"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.method").value("PIX"))
+				.andExpect(jsonPath("$.totalAmount").value(160.00))
+				.andExpect(jsonPath("$.status").value("PENDENTE"))
+				.andReturn();
+		MvcResult secondPayment = mockMvc.perform(get("/api/customers/" + secondReservation.customerId()
+						+ "/reservations/" + secondReservation.reservationId() + "/payments"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.method").value("PIX"))
+				.andExpect(jsonPath("$.totalAmount").value(160.00))
+				.andExpect(jsonPath("$.status").value("PENDENTE"))
+				.andReturn();
+		processWebhook(firstPayment, "parallel-approved-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk());
+		processWebhook(secondPayment, "parallel-approved-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk());
+		mockMvc.perform(get(firstReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
+		mockMvc.perform(get(secondReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
+	}
+
 	private org.springframework.test.web.servlet.ResultActions pay(TestData data, String body) throws Exception {
 		return mockMvc.perform(post("/api/customers/" + data.customerId()
 						+ "/reservations/" + data.reservationId() + "/payments")
@@ -224,10 +397,30 @@ class PaymentControllerTest {
 				.content(body));
 	}
 
+	private org.springframework.test.web.servlet.ResultActions processWebhook(
+			MvcResult payment,
+			String eventId,
+			String outcome) throws Exception {
+		long paymentId = ((Number) JsonPath.read(payment.getResponse().getContentAsString(), "$.id")).longValue();
+		return mockMvc.perform(post("/api/payments/webhook")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{
+						  "paymentId": %d,
+						  "eventId": "%s",
+						  "outcome": "%s"
+						}
+						""".formatted(paymentId, eventId, outcome)));
+	}
+
 	private TestData createTestData() throws Exception {
 		long customerId = createCustomer();
 		long organizerId = createOrganizer();
 		long eventId = createEvent(organizerId);
+		return createReservation(customerId, eventId);
+	}
+
+	private TestData createReservation(long customerId, long eventId) throws Exception {
 		MvcResult reservation = mockMvc.perform(post("/api/reservations")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
@@ -242,7 +435,11 @@ class PaymentControllerTest {
 				.andExpect(status().isCreated())
 				.andReturn();
 		long reservationId = idFromLocation(reservation);
-		return new TestData(customerId, reservationId, reservation.getResponse().getHeader("Location"));
+		return new TestData(
+				customerId,
+				eventId,
+				reservationId,
+				reservation.getResponse().getHeader("Location"));
 	}
 
 	private long createCustomer() throws Exception {
@@ -334,6 +531,6 @@ class PaymentControllerTest {
 		return OffsetDateTime.now(ZoneOffset.UTC).plusDays(2).withSecond(0).withNano(0);
 	}
 
-	private record TestData(long customerId, long reservationId, String reservationLocation) {
+	private record TestData(long customerId, long eventId, long reservationId, String reservationLocation) {
 	}
 }
