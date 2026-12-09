@@ -18,7 +18,7 @@ docker compose up -d
 .\mvnw.cmd spring-boot:run
 ```
 
-O PostgreSQL fica disponivel somente na maquina local, na porta `5437` (mapeada para a porta `5432` do container). A aplicacao usa os valores locais de desenvolvimento definidos em `docker-compose.yml` e `src/main/resources/application.properties`. Eles nao devem ser usados fora do ambiente local.
+O PostgreSQL fica disponivel somente na maquina local, na porta `5437` (mapeada para a porta `5432` do container). A aplicacao usa os valores locais de desenvolvimento definidos em `docker-compose.yml` e `src/main/resources/application.properties`. Eles nao devem ser usados fora do ambiente local. Para apontar a aplicacao a outro banco, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` como variaveis de ambiente.
 
 Para executar os testes:
 
@@ -51,7 +51,7 @@ O cadastro de evento exige um preco base e pelo menos uma informacao de duracao 
 - `GET /api/customers/{id}/wallet/deposits`: consulta o historico das recargas simuladas.
 - `POST /api/customers/{id}/cards`: registra um cartao ficticio; `GET /api/customers/{id}/cards` lista os cartoes cadastrados.
 
-PIX e debito usarao o mesmo saldo da carteira nas etapas de pagamento. Cartoes de credito possuem um limite de teste separado. Para evitar armazenar dados sensiveis, o cadastro de cartao aceita apenas bandeira, tipo, validade e os quatro ultimos digitos ficticios; nao recebe nem salva numero completo ou CVV. A recarga nao movimenta dinheiro real e deve ser usada apenas em ambiente de desenvolvimento/simulacao.
+PIX e debito usam o mesmo saldo da carteira. Cartoes de credito possuem um limite de teste separado. Para evitar armazenar dados sensiveis, o cadastro de cartao aceita apenas bandeira, tipo, validade e os quatro ultimos digitos ficticios; nao recebe nem salva numero completo ou CVV. A recarga nao movimenta dinheiro real e deve ser usada apenas em ambiente de desenvolvimento/simulacao.
 
 ## Reservas e agendamentos
 
@@ -74,7 +74,13 @@ Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse pra
 
 ### Configurar e-mail
 
-O envio usa SMTP. Para desenvolvimento, configure um servidor de teste local (por exemplo, Mailpit) e defina `MAIL_HOST` e `MAIL_PORT`. Para um servidor que exija autenticacao, configure tambem `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH=true` e, quando aplicavel, `MAIL_SMTP_STARTTLS=true`. Informe `MAIL_FROM` para definir o remetente e `EVENTPAY_PUBLIC_BASE_URL` para definir o endereco base usado no link da reserva.
+O envio usa SMTP e, por padrao, espera um servidor em `localhost:1025`. Para receber os e-mails localmente sem envia-los a clientes, inicie o Mailpit em outro terminal:
+
+```powershell
+docker run --rm -d --name eventpay-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+```
+
+Abra `http://localhost:8025` para visualizar as mensagens. Para outro servidor SMTP, defina `MAIL_HOST` e `MAIL_PORT`. Se ele exigir autenticacao, configure tambem `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_SMTP_AUTH=true` e, quando aplicavel, `MAIL_SMTP_STARTTLS=true`. Informe `MAIL_FROM` para definir o remetente e `EVENTPAY_PUBLIC_BASE_URL` para definir o endereco base usado no link da reserva.
 
 Esses valores podem ser definidos como variaveis de ambiente; nao coloque senhas ou credenciais de e-mail no codigo. Os testes automatizados usam um servidor SMTP ficticio local e nao enviam mensagens reais.
 

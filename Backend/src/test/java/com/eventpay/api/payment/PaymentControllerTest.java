@@ -6,6 +6,8 @@ import com.jayway.jsonpath.JsonPath;
 import jakarta.mail.Message;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PaymentControllerTest {
 
+	private static final Logger logger = LoggerFactory.getLogger(PaymentControllerTest.class);
 	private static final GreenMail GREEN_MAIL = startGreenMail();
 
 	@Autowired
@@ -406,23 +409,73 @@ class PaymentControllerTest {
 		deposit(firstReservation.customerId(), "200.00");
 		deposit(secondReservation.customerId(), "200.00");
 
-		CountDownLatch start = new CountDownLatch(1);
+		CountDownLatch paymentStart = new CountDownLatch(1);
 		ExecutorService executor = Executors.newFixedThreadPool(2);
 		try {
-			Future<Integer> firstPayment = executor.submit(() -> {
-				start.await();
-				return pay(firstReservation, "{\"method\":\"PIX\"}")
-						.andReturn().getResponse().getStatus();
+			long batchStartedAt = System.nanoTime();
+			Future<TimedPayment> firstPayment = executor.submit(() -> {
+				paymentStart.await();
+				long requestStartedAt = System.nanoTime();
+				MvcResult result = pay(firstReservation, "{\"method\":\"PIX\"}").andReturn();
+				return new TimedPayment(
+						result,
+						result.getResponse().getStatus(),
+						elapsedMillis(requestStartedAt));
 			});
-			Future<Integer> secondPayment = executor.submit(() -> {
-				start.await();
-				return pay(secondReservation, "{\"method\":\"PIX\"}")
-						.andReturn().getResponse().getStatus();
+			Future<TimedPayment> secondPayment = executor.submit(() -> {
+				paymentStart.await();
+				long requestStartedAt = System.nanoTime();
+				MvcResult result = pay(secondReservation, "{\"method\":\"PIX\"}").andReturn();
+				return new TimedPayment(
+						result,
+						result.getResponse().getStatus(),
+						elapsedMillis(requestStartedAt));
 			});
-			start.countDown();
+			paymentStart.countDown();
 
-			assertEquals(201, firstPayment.get());
-			assertEquals(201, secondPayment.get());
+			TimedPayment firstResult = firstPayment.get();
+			TimedPayment secondResult = secondPayment.get();
+			assertEquals(201, firstResult.status());
+			assertEquals(201, secondResult.status());
+			logger.info(
+					"Dois pagamentos simultaneos: respostas individuais {} ms e {} ms; lote total {} ms.",
+					firstResult.elapsedMillis(),
+					secondResult.elapsedMillis(),
+					elapsedMillis(batchStartedAt));
+
+			MvcResult firstPaymentResult = firstResult.result();
+			MvcResult secondPaymentResult = secondResult.result();
+			CountDownLatch webhookStart = new CountDownLatch(1);
+			long webhookBatchStartedAt = System.nanoTime();
+			Future<TimedResponse> firstWebhook = executor.submit(() -> {
+				webhookStart.await();
+				long requestStartedAt = System.nanoTime();
+				int responseStatus = processWebhook(
+						firstPaymentResult,
+						"parallel-approved-" + UUID.randomUUID(),
+						"APROVADO").andReturn().getResponse().getStatus();
+				return new TimedResponse(responseStatus, elapsedMillis(requestStartedAt));
+			});
+			Future<TimedResponse> secondWebhook = executor.submit(() -> {
+				webhookStart.await();
+				long requestStartedAt = System.nanoTime();
+				int responseStatus = processWebhook(
+						secondPaymentResult,
+						"parallel-approved-" + UUID.randomUUID(),
+						"APROVADO").andReturn().getResponse().getStatus();
+				return new TimedResponse(responseStatus, elapsedMillis(requestStartedAt));
+			});
+			webhookStart.countDown();
+
+			TimedResponse firstWebhookResult = firstWebhook.get();
+			TimedResponse secondWebhookResult = secondWebhook.get();
+			assertEquals(200, firstWebhookResult.status());
+			assertEquals(200, secondWebhookResult.status());
+			logger.info(
+					"Dois webhooks simultaneos: respostas individuais {} ms e {} ms; lote total {} ms.",
+					firstWebhookResult.elapsedMillis(),
+					secondWebhookResult.elapsedMillis(),
+					elapsedMillis(webhookBatchStartedAt));
 		} finally {
 			executor.shutdownNow();
 		}
@@ -433,24 +486,18 @@ class PaymentControllerTest {
 		mockMvc.perform(get("/api/customers/" + secondReservation.customerId()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.walletBalance").value(40.00));
-		MvcResult firstPayment = mockMvc.perform(get("/api/customers/" + firstReservation.customerId()
+		mockMvc.perform(get("/api/customers/" + firstReservation.customerId()
 						+ "/reservations/" + firstReservation.reservationId() + "/payments"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.method").value("PIX"))
 				.andExpect(jsonPath("$.totalAmount").value(160.00))
-				.andExpect(jsonPath("$.status").value("PENDENTE"))
-				.andReturn();
-		MvcResult secondPayment = mockMvc.perform(get("/api/customers/" + secondReservation.customerId()
+				.andExpect(jsonPath("$.status").value("APROVADO"));
+		mockMvc.perform(get("/api/customers/" + secondReservation.customerId()
 						+ "/reservations/" + secondReservation.reservationId() + "/payments"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.method").value("PIX"))
 				.andExpect(jsonPath("$.totalAmount").value(160.00))
-				.andExpect(jsonPath("$.status").value("PENDENTE"))
-				.andReturn();
-		processWebhook(firstPayment, "parallel-approved-" + UUID.randomUUID(), "APROVADO")
-				.andExpect(status().isOk());
-		processWebhook(secondPayment, "parallel-approved-" + UUID.randomUUID(), "APROVADO")
-				.andExpect(status().isOk());
+				.andExpect(jsonPath("$.status").value("APROVADO"));
 		mockMvc.perform(get(firstReservation.reservationLocation()))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
@@ -596,6 +643,10 @@ class PaymentControllerTest {
 		return Long.parseLong(location.substring(location.lastIndexOf('/') + 1));
 	}
 
+	private long elapsedMillis(long startedAt) {
+		return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+	}
+
 	private static GreenMail startGreenMail() {
 		GreenMail greenMail = new GreenMail(new ServerSetup(0, "127.0.0.1", ServerSetup.PROTOCOL_SMTP));
 		greenMail.start();
@@ -607,5 +658,11 @@ class PaymentControllerTest {
 	}
 
 	private record TestData(long customerId, long eventId, long reservationId, String reservationLocation) {
+	}
+
+	private record TimedPayment(MvcResult result, int status, long elapsedMillis) {
+	}
+
+	private record TimedResponse(int status, long elapsedMillis) {
 	}
 }
