@@ -20,6 +20,15 @@ docker compose up -d
 
 O PostgreSQL fica disponivel somente na maquina local, na porta `5437` (mapeada para a porta `5432` do container). A aplicacao usa os valores locais de desenvolvimento definidos em `docker-compose.yml` e `src/main/resources/application.properties`. Eles nao devem ser usados fora do ambiente local. Para apontar a aplicacao a outro banco, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` como variaveis de ambiente.
 
+Para habilitar o simulador de pagamento no PowerShell durante o estudo:
+
+```powershell
+$env:PAYMENT_SIMULATOR_ENABLED = "true"
+.\mvnw.cmd spring-boot:run
+```
+
+O simulador vem desativado por padrao. Feche o terminal ou execute `$env:PAYMENT_SIMULATOR_ENABLED = "false"` para desabilita-lo novamente.
+
 Para executar os testes:
 
 ```powershell
@@ -64,11 +73,14 @@ Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse pra
 ## Pagamentos simulados
 
 - `POST /api/customers/{customerId}/reservations/{reservationId}/payments`: inicia um pagamento para uma reserva pendente usando `PIX`, `DEBITO` ou `CREDITO`. A resposta começa com status `PENDENTE`.
+- `POST /api/customers/{customerId}/reservations/{reservationId}/payments/simulate`: no modo de estudo habilitado, valida e cria o pagamento e simula imediatamente um webhook aprovado. Retorna o pagamento como `APROVADO`; falhas de validacao retornam o erro correspondente e nao criam pagamento.
+- Exemplo de chamada do simulador para PIX: `POST /api/customers/1/reservations/1/payments/simulate` com o corpo `{"method":"PIX"}`. Para credito, envie tambem `cardId` e, opcionalmente, `installments`.
 - PIX nao tem taxa e debito acrescenta 2% ao valor da reserva; ambos descontam o total da carteira do cliente.
 - Credito exige `cardId`, desconta do limite disponivel e permite ate 12 parcelas. Uma parcela nao tem juros; cada parcela adicional acrescenta 1,5% do valor original ao total.
 - O saldo da carteira ou limite do cartao fica reservado ao iniciar a simulacao. Uma recusa ou expiracao devolve o valor; o sistema nao recebe numero completo nem CVV do cartao.
 - Cada reserva aceita um pagamento. A reserva so fica `CONFIRMADO` quando chega a aprovacao do webhook; uma recusa cancela a reserva e libera a vaga.
 - `POST /api/payments/webhook`: recebe `paymentId`, um `eventId` unico do provedor e `outcome` (`APROVADO` ou `RECUSADO`). Repetir a mesma notificacao nao repete as alteracoes.
+- O webhook continua disponivel para testar aprovacoes e recusas manualmente. O endpoint `/payments/simulate` e uma conveniencia para o frontend durante o estudo, nao integra um provedor real e deve permanecer desativado fora desse ambiente.
 - O webhook e simulado para desenvolvimento; antes de integrar um provedor real, deve ser protegido com verificacao de assinatura/autenticidade.
 - Depois que uma aprovacao e gravada, o EventPay envia ao cliente um e-mail com evento, horario, ingresso, valor, taxas, codigo `EVP-{id da reserva}` e link para consultar a reserva. Uma falha no envio e registrada no log e nao desfaz o pagamento confirmado.
 

@@ -58,6 +58,7 @@ class PaymentControllerTest {
 	static void configureMail(DynamicPropertyRegistry registry) {
 		registry.add("spring.mail.host", () -> "127.0.0.1");
 		registry.add("spring.mail.port", () -> GREEN_MAIL.getSmtp().getPort());
+		registry.add("eventpay.payment.simulator.enabled", () -> true);
 	}
 
 	@BeforeEach
@@ -187,6 +188,55 @@ class PaymentControllerTest {
 		assertTrue(messageBody.contains("Codigo de confirmacao: EVP-" + data.reservationId()));
 		assertTrue(messageBody.contains("Link da reserva: http://localhost:8080"
 				+ "/api/customers/" + data.customerId() + "/reservations/" + data.reservationId()));
+	}
+
+	@Test
+	void simulatedPaymentIsApprovedAndSendsConfirmationEmail() throws Exception {
+		TestData data = createTestData();
+		deposit(data.customerId(), "200.00");
+
+		mockMvc.perform(post("/api/customers/" + data.customerId()
+						+ "/reservations/" + data.reservationId() + "/payments/simulate")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"method\":\"PIX\"}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status").value("APROVADO"))
+				.andExpect(jsonPath("$.webhookOutcome").value("APROVADO"))
+				.andExpect(jsonPath("$.providerEventId").value(org.hamcrest.Matchers.startsWith("sim-")));
+
+		mockMvc.perform(get("/api/customers/" + data.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(40.00));
+		mockMvc.perform(get(data.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
+		assertTrue(GREEN_MAIL.waitForIncomingEmail(5_000, 1));
+		assertEquals(1, GREEN_MAIL.getReceivedMessages().length);
+		assertEquals("Pagamento confirmado - EventPay", GREEN_MAIL.getReceivedMessages()[0].getSubject());
+	}
+
+	@Test
+	void simulatedPaymentValidationFailureDoesNotCreatePaymentOrSendEmail() throws Exception {
+		TestData data = createTestData();
+		deposit(data.customerId(), "100.00");
+
+		mockMvc.perform(post("/api/customers/" + data.customerId()
+						+ "/reservations/" + data.reservationId() + "/payments/simulate")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("{\"method\":\"PIX\"}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message").value("O saldo da carteira e insuficiente."));
+
+		mockMvc.perform(get("/api/customers/" + data.customerId()
+						+ "/reservations/" + data.reservationId() + "/payments"))
+				.andExpect(status().isNotFound());
+		mockMvc.perform(get(data.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE_PAGAMENTO"));
+		mockMvc.perform(get("/api/customers/" + data.customerId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.walletBalance").value(100.00));
+		assertEquals(0, GREEN_MAIL.getReceivedMessages().length);
 	}
 
 	@Test

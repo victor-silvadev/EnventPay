@@ -24,9 +24,11 @@ import java.util.List;
 public class PaymentController {
 
 	private final PaymentService paymentService;
+	private final PaymentSimulationService paymentSimulationService;
 
-	public PaymentController(PaymentService paymentService) {
+	public PaymentController(PaymentService paymentService, PaymentSimulationService paymentSimulationService) {
 		this.paymentService = paymentService;
+		this.paymentSimulationService = paymentSimulationService;
 	}
 
 	@PostMapping
@@ -35,6 +37,24 @@ public class PaymentController {
 			@PathVariable @Positive Long reservationId,
 			@Valid @RequestBody CreatePaymentRequest request) {
 		Payment payment = paymentService.pay(
+				customerId,
+				reservationId,
+				request.method(),
+				request.cardId(),
+				request.installments());
+		return ResponseEntity.created(URI.create(
+						"/api/customers/" + customerId
+								+ "/reservations/" + reservationId
+								+ "/payments"))
+				.body(PaymentResponse.from(payment));
+	}
+
+	@PostMapping("/simulate")
+	public ResponseEntity<PaymentResponse> simulatePayment(
+			@PathVariable @Positive Long customerId,
+			@PathVariable @Positive Long reservationId,
+			@Valid @RequestBody CreatePaymentRequest request) {
+		Payment payment = paymentSimulationService.simulate(
 				customerId,
 				reservationId,
 				request.method(),
