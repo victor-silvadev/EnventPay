@@ -29,6 +29,17 @@ $env:PAYMENT_SIMULATOR_ENABLED = "true"
 
 O simulador vem desativado por padrao. Feche o terminal ou execute `$env:PAYMENT_SIMULATOR_ENABLED = "false"` para desabilita-lo novamente.
 
+O webhook manual exige uma chave secreta configurada no backend. Para desenvolvimento local, defina uma chave longa antes de iniciar a aplicacao:
+
+```powershell
+$secretBytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($secretBytes)
+$env:PAYMENT_WEBHOOK_SECRET = [Convert]::ToBase64String($secretBytes)
+.\mvnw.cmd spring-boot:run
+```
+
+Envie essa chave no cabecalho `X-Webhook-Secret` ao chamar `POST /api/payments/webhook`. Nao coloque a chave no frontend, pois ela ficaria visivel para qualquer pessoa que acessar o site. Sem uma chave configurada, o endpoint manual fica indisponivel. O simulador interno continua funcionando porque processa a confirmacao dentro do backend.
+
 Para executar os testes:
 
 ```powershell
@@ -79,9 +90,9 @@ Reservas pendentes seguram as vagas por 10 minutos. Se nao forem pagas nesse pra
 - Credito exige `cardId`, desconta do limite disponivel e permite ate 12 parcelas. Uma parcela nao tem juros; cada parcela adicional acrescenta 1,5% do valor original ao total.
 - O saldo da carteira ou limite do cartao fica reservado ao iniciar a simulacao. Uma recusa ou expiracao devolve o valor; o sistema nao recebe numero completo nem CVV do cartao.
 - Cada reserva aceita um pagamento. A reserva so fica `CONFIRMADO` quando chega a aprovacao do webhook; uma recusa cancela a reserva e libera a vaga.
-- `POST /api/payments/webhook`: recebe `paymentId`, um `eventId` unico do provedor e `outcome` (`APROVADO` ou `RECUSADO`). Repetir a mesma notificacao nao repete as alteracoes.
+- `POST /api/payments/webhook`: recebe `paymentId`, um `eventId` unico do provedor e `outcome` (`APROVADO` ou `RECUSADO`); exige o cabecalho secreto `X-Webhook-Secret`. Repetir a mesma notificacao nao repete as alteracoes.
 - O webhook continua disponivel para testar aprovacoes e recusas manualmente. O endpoint `/payments/simulate` e uma conveniencia para o frontend durante o estudo, nao integra um provedor real e deve permanecer desativado fora desse ambiente.
-- O webhook e simulado para desenvolvimento; antes de integrar um provedor real, deve ser protegido com verificacao de assinatura/autenticidade.
+- Essa chave compartilhada e uma protecao inicial para o estudo, nao substitui a verificacao de assinatura oficial de um provedor real.
 - Depois que uma aprovacao e gravada, o EventPay envia ao cliente um e-mail com evento, horario, ingresso, valor, taxas, codigo `EVP-{id da reserva}` e link para consultar a reserva. Uma falha no envio e registrada no log e nao desfaz o pagamento confirmado.
 
 ### Configurar e-mail

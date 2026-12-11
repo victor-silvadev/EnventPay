@@ -7,7 +7,6 @@ import com.eventpay.api.customer.PaymentCardRepository;
 import com.eventpay.api.reservation.Reservation;
 import com.eventpay.api.reservation.ReservationRepository;
 import com.eventpay.api.reservation.ReservationStatus;
-import com.eventpay.api.wallet.Wallet;
 import com.eventpay.api.wallet.WalletRepository;
 import com.eventpay.shared.error.InvalidBusinessRequestException;
 import com.eventpay.shared.error.ResourceConflictException;
@@ -83,13 +82,11 @@ public class PaymentService {
 				throw new ResourceConflictException("O limite disponivel do cartao e insuficiente.");
 			}
 			card.useCredit(total);
-		} else {
-			Wallet wallet = walletRepository.findByCustomerIdForUpdate(customerId)
-					.orElseThrow(() -> new IllegalStateException("A carteira do cliente nao foi encontrada."));
-			if (wallet.getBalance().compareTo(total) < 0) {
-				throw new ResourceConflictException("O saldo da carteira e insuficiente.");
+		} else if (walletRepository.debitBalanceIfSufficient(customerId, total) == 0) {
+			if (!walletRepository.existsByCustomerId(customerId)) {
+				throw new IllegalStateException("A carteira do cliente nao foi encontrada.");
 			}
-			wallet.subtractFromBalance(total);
+			throw new ResourceConflictException("O saldo da carteira e insuficiente.");
 		}
 
 		Payment payment = paymentRepository.save(new Payment(
@@ -241,9 +238,9 @@ public class PaymentService {
 			card.refundCredit(payment.getTotalAmount());
 			return;
 		}
-		Wallet wallet = walletRepository.findByCustomerIdForUpdate(customerId)
-				.orElseThrow(() -> new IllegalStateException("A carteira do cliente nao foi encontrada."));
-		wallet.refund(payment.getTotalAmount());
+		if (walletRepository.addBalance(customerId, payment.getTotalAmount()) == 0) {
+			throw new IllegalStateException("A carteira do cliente nao foi encontrada.");
+		}
 	}
 
 	private void validateInstallments(PaymentMethod method, int installments) {

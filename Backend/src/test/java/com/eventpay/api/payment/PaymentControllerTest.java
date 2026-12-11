@@ -47,6 +47,7 @@ class PaymentControllerTest {
 
 	private static final Logger logger = LoggerFactory.getLogger(PaymentControllerTest.class);
 	private static final GreenMail GREEN_MAIL = startGreenMail();
+	private static final String WEBHOOK_SECRET = "test-webhook-secret-with-sufficient-length";
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -59,6 +60,7 @@ class PaymentControllerTest {
 		registry.add("spring.mail.host", () -> "127.0.0.1");
 		registry.add("spring.mail.port", () -> GREEN_MAIL.getSmtp().getPort());
 		registry.add("eventpay.payment.simulator.enabled", () -> true);
+		registry.add("eventpay.payment.webhook.secret", () -> WEBHOOK_SECRET);
 	}
 
 	@BeforeEach
@@ -148,6 +150,43 @@ class PaymentControllerTest {
 		pay(data, "{\"method\":\"PIX\"}")
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.message").value("Esta reserva ja possui um pagamento."));
+	}
+
+	@Test
+	void webhookRejectsRequestsWithoutValidSecret() throws Exception {
+		TestData data = createTestData();
+		deposit(data.customerId(), "200.00");
+		MvcResult payment = pay(data, "{\"method\":\"PIX\"}")
+				.andExpect(status().isCreated())
+				.andReturn();
+		long paymentId = ((Number) JsonPath.read(
+				payment.getResponse().getContentAsString(),
+				"$.id")).longValue();
+		String requestBody = """
+				{
+				  "paymentId": %d,
+				  "eventId": "unauthorized-event-%s",
+				  "outcome": "APROVADO"
+				}
+				""".formatted(paymentId, UUID.randomUUID());
+
+		mockMvc.perform(post("/api/payments/webhook")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(requestBody))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/api/payments/webhook")
+						.header("X-Webhook-Secret", "incorrect-secret")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(requestBody))
+				.andExpect(status().isUnauthorized());
+
+		mockMvc.perform(get("/api/customers/" + data.customerId()
+						+ "/reservations/" + data.reservationId() + "/payments"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE"));
+		mockMvc.perform(get(data.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE_PAGAMENTO"));
 	}
 
 	@Test
@@ -556,6 +595,87 @@ class PaymentControllerTest {
 				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
 	}
 
+	@Test
+	void concurrentPaymentsForDifferentReservationsCannotOverspendSharedWallet() throws Exception {
+		long customerId = createCustomer();
+		long firstEvent = createEvent(createOrganizer(), "Show de 100 reais", "100.00");
+		long secondEvent = createEvent(createOrganizer(), "Show de 90 reais", "90.00");
+		TestData firstReservation = createReservation(customerId, firstEvent, 1);
+		TestData secondReservation = createReservation(customerId, secondEvent, 1);
+		deposit(customerId, "150.00");
+
+		CountDownLatch start = new CountDownLatch(1);
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		ConcurrentPaymentAttempt firstAttempt;
+		ConcurrentPaymentAttempt secondAttempt;
+		try {
+			Future<ConcurrentPaymentAttempt> firstRequest = executor.submit(() -> {
+				start.await();
+				MvcResult result = pay(firstReservation, "{\"method\":\"PIX\"}").andReturn();
+				return new ConcurrentPaymentAttempt(result, result.getResponse().getStatus());
+			});
+			Future<ConcurrentPaymentAttempt> secondRequest = executor.submit(() -> {
+				start.await();
+				MvcResult result = pay(secondReservation, "{\"method\":\"PIX\"}").andReturn();
+				return new ConcurrentPaymentAttempt(result, result.getResponse().getStatus());
+			});
+			start.countDown();
+			firstAttempt = firstRequest.get();
+			secondAttempt = secondRequest.get();
+		} finally {
+			executor.shutdownNow();
+		}
+
+		assertEquals(
+				1,
+				(firstAttempt.status() == 201 ? 1 : 0) + (secondAttempt.status() == 201 ? 1 : 0),
+				"Somente um pagamento deve ser criado com saldo compartilhado insuficiente.");
+		assertEquals(
+				1,
+				(firstAttempt.status() == 409 ? 1 : 0) + (secondAttempt.status() == 409 ? 1 : 0),
+				"A outra compra deve ser recusada por falta de saldo.");
+		TestData successfulReservation = firstAttempt.status() == 201 ? firstReservation : secondReservation;
+		TestData rejectedReservation = firstAttempt.status() == 409 ? firstReservation : secondReservation;
+		double successfulAmount = successfulReservation == firstReservation ? 100.00 : 90.00;
+
+		assertEquals(
+				"O saldo da carteira e insuficiente.",
+				JsonPath.read(secondAttempt.status() == 409
+						? secondAttempt.result().getResponse().getContentAsString()
+						: firstAttempt.result().getResponse().getContentAsString(), "$.message"));
+		MvcResult pendingPayment = mockMvc.perform(get("/api/customers/" + successfulReservation.customerId()
+						+ "/reservations/" + successfulReservation.reservationId() + "/payments"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalAmount").value(successfulAmount))
+				.andExpect(jsonPath("$.status").value("PENDENTE"))
+				.andReturn();
+		mockMvc.perform(get("/api/customers/" + rejectedReservation.customerId()
+						+ "/reservations/" + rejectedReservation.reservationId() + "/payments"))
+				.andExpect(status().isNotFound());
+
+		double remainingBalance = ((Number) JsonPath.read(
+				mockMvc.perform(get("/api/customers/" + customerId))
+						.andReturn().getResponse().getContentAsString(),
+				"$.walletBalance")).doubleValue();
+		assertTrue(remainingBalance == 50.00 || remainingBalance == 60.00);
+		mockMvc.perform(get(successfulReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE_PAGAMENTO"));
+		mockMvc.perform(get(rejectedReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE_PAGAMENTO"));
+
+		processWebhook(pendingPayment, "shared-wallet-approved-" + UUID.randomUUID(), "APROVADO")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("APROVADO"));
+		mockMvc.perform(get(successfulReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CONFIRMADO"));
+		mockMvc.perform(get(rejectedReservation.reservationLocation()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("PENDENTE_PAGAMENTO"));
+	}
+
 	private org.springframework.test.web.servlet.ResultActions pay(TestData data, String body) throws Exception {
 		return mockMvc.perform(post("/api/customers/" + data.customerId()
 						+ "/reservations/" + data.reservationId() + "/payments")
@@ -569,6 +689,7 @@ class PaymentControllerTest {
 			String outcome) throws Exception {
 		long paymentId = ((Number) JsonPath.read(payment.getResponse().getContentAsString(), "$.id")).longValue();
 		return mockMvc.perform(post("/api/payments/webhook")
+				.header("X-Webhook-Secret", WEBHOOK_SECRET)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{
@@ -587,6 +708,10 @@ class PaymentControllerTest {
 	}
 
 	private TestData createReservation(long customerId, long eventId) throws Exception {
+		return createReservation(customerId, eventId, 2);
+	}
+
+	private TestData createReservation(long customerId, long eventId, int quantity) throws Exception {
 		MvcResult reservation = mockMvc.perform(post("/api/reservations")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
@@ -594,10 +719,10 @@ class PaymentControllerTest {
 								  "customerId": %d,
 								  "eventId": %d,
 								  "ticketType": "PADRAO",
-								  "quantity": 2,
+								  "quantity": %d,
 								  "scheduledAt": "%s"
 								}
-								""".formatted(customerId, eventId, futureSchedule())))
+								""".formatted(customerId, eventId, quantity, futureSchedule())))
 				.andExpect(status().isCreated())
 				.andReturn();
 		long reservationId = idFromLocation(reservation);
@@ -642,18 +767,22 @@ class PaymentControllerTest {
 	}
 
 	private long createEvent(long organizerId) throws Exception {
+		return createEvent(organizerId, "Evento de pagamento", "80.00");
+	}
+
+	private long createEvent(long organizerId, String eventName, String basePrice) throws Exception {
 		MvcResult result = mockMvc.perform(post("/api/events")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{
 								  "organizerId": %d,
-								  "name": "Evento de pagamento",
+								  "name": "%s",
 								  "description": "Evento para testes de pagamento",
 								  "capacity": 10,
 								  "status": "ATIVO",
-								  "basePrice": 80.00
+								  "basePrice": %s
 								}
-								""".formatted(organizerId)))
+								""".formatted(organizerId, eventName, basePrice)))
 				.andExpect(status().isCreated())
 				.andReturn();
 		return idFromLocation(result);
@@ -714,5 +843,8 @@ class PaymentControllerTest {
 	}
 
 	private record TimedResponse(int status, long elapsedMillis) {
+	}
+
+	private record ConcurrentPaymentAttempt(MvcResult result, int status) {
 	}
 }
